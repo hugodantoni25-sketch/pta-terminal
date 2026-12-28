@@ -322,35 +322,96 @@ $('connect').onclick = () => $('message').hidden = false;
 // Données Bybit et calculs
 const INTERVAL = {M1:'1', M3:'3', M5:'5', M15:'15', M30:'30', H1:'60', H4:'240', D1:'D'};
 let data = null, base = 0, loading = '', updated = '', problem = '';
+let socket = null, socketKey = '', lastTick = 0, lastRest = 0, olderBusy = false, noOlder = false, frame = 0;
 const wanted = () => state.market + state.tf;
+const stepMs = () => TF_MIN[state.tf]*60000;
+const COLS = ['time','open','high','low','close','vol'];
+const redraw = () => { frame ||= requestAnimationFrame(() => { frame = 0; render(); }); };
+
 // Bougies publiques Bybit (contrats perpétuels USDT), sans clé. Aucune donnée de secours inventée.
+async function fetchRows(extra = '') {
+  const url = `https://api.bybit.com/v5/market/kline?category=linear&symbol=${state.market}&interval=${INTERVAL[state.tf]}&limit=1000${extra}`;
+  const response = await fetch(url, {cache: 'no-store', signal: AbortSignal.timeout(8000)});
+  if (!response.ok) throw new Error('HTTP ' + response.status);
+  const json = await response.json();
+  if (json.retCode !== 0) throw new Error(json.retMsg);
+  return json.result.list.map(r => r.slice(0, 6).map(Number)).reverse();
+}
+// Fusionne des bougies sans déplacer la vue ni la croix
+function apply(key, rows) {
+  let old = data?.key === key ? data : null;
+  if (old && rows[0][0] > old.time.at(-1) + stepMs()) old = null; // trou trop grand : on repart à neuf
+  if (!old) { noOlder = false; state.offset = 0; state.selected = null; }
+  const map = new Map(old?.time.map((t, i) => [t, COLS.map(c => old[c][i])]));
+  for (const r of rows) map.set(r[0], r);
+  const all = [...map.values()].sort((a, b) => a[0] - b[0]);
+  const first = Math.round(all[0][0] / stepMs());
+  if (old) {
+    if (state.selected !== null) state.selected += base - first;
+    if (state.offset > 0) state.offset += all.filter(r => r[0] > old.time.at(-1)).length;
+  }
+  data = {key};
+  COLS.forEach((c, n) => data[c] = all.map(r => r[n]));
+  base = first; N = all.length;
+}
 async function load() {
   const key = wanted();
   if (loading === key) return;
   loading = key;
   try {
-    const url = `https://api.bybit.com/v5/market/kline?category=linear&symbol=${state.market}&interval=${INTERVAL[state.tf]}&limit=300`;
-    const response = await fetch(url, {cache: 'no-store', signal: AbortSignal.timeout(8000)});
-    if (!response.ok) throw new Error('HTTP ' + response.status);
-    const json = await response.json();
-    if (json.retCode !== 0 || !json.result?.list?.length) throw new Error(json.retMsg || 'aucune bougie');
+    const rows = await fetchRows();
     if (key !== wanted()) return;
-    const rows = json.result.list.map(r => r.map(Number)).reverse();
-    const next = {key, time: rows.map(r => r[0]), open: rows.map(r => r[1]), high: rows.map(r => r[2]), low: rows.map(r => r[3]), close: rows.map(r => r[4]), vol: rows.map(r => r[5])};
-    const first = Math.round(next.time[0] / (TF_MIN[state.tf]*60000));
-    if (data?.key === key) { // de nouvelles bougies : la vue et la croix restent sur les mêmes
-      const added = first - base;
-      if (state.offset > 0) state.offset += added;
-      if (state.selected !== null) state.selected -= added;
-    }
-    data = next; base = first; N = rows.length; problem = '';
-    updated = new Date().toLocaleTimeString('fr-FR');
+    if (!rows.length) throw new Error('aucune bougie');
+    apply(key, rows);
+    problem = ''; lastRest = Date.now(); updated = new Date().toLocaleTimeString('fr-FR');
   } catch (error) {
     if (key === wanted()) problem = error.message;
   } finally {
     if (loading === key) loading = '';
   }
-  render();
+  redraw();
+}
+// Historique : charge les 1000 bougies précédentes quand on approche du bord gauche
+async function loadOlder() {
+  if (olderBusy || noOlder || data?.key !== wanted() || N >= 10000) return;
+  olderBusy = true;
+  const key = data.key;
+  try {
+    const rows = await fetchRows('&end=' + (data.time[0] - 1));
+    if (key !== wanted() || data.key !== key) return;
+    const older = rows.filter(r => r[0] < data.time[0]);
+    if (!older.length) noOlder = true;
+    else apply(key, older);
+    redraw();
+  } catch {
+    await new Promise(resolve => setTimeout(resolve, 3000)); // nouvel essai au prochain geste
+  } finally {
+    olderBusy = false;
+  }
+}
+// Flux continu (WebSocket)
+function connect() {
+  const key = wanted(), topic = `kline.${INTERVAL[state.tf]}.${state.market}`;
+  if (socketKey === key && socket && socket.readyState <= 1) return;
+  socket?.close();
+  const ws = socket = new WebSocket('wss://stream.bybit.com/v5/public/linear');
+  socketKey = key; lastTick = 0;
+  ws.onopen = () => { ws.send(JSON.stringify({op: 'subscribe', args: [topic]})); load(); };
+  ws.onmessage = event => {
+    const message = JSON.parse(event.data);
+    if (ws !== socket || message.topic !== topic || data?.key !== wanted()) return;
+    for (const k of message.data) {
+      const row = [k.start, k.open, k.high, k.low, k.close, k.volume].map(Number);
+      const last = data.time.at(-1);
+      if (row[0] === last) COLS.forEach((c, n) => data[c][N-1] = row[n]);
+      else if (row[0] === last + stepMs()) {
+        COLS.forEach((c, n) => data[c].push(row[n])); N++;
+        if (state.offset > 0) state.offset++;
+      } else if (row[0] > last) load();
+    }
+    lastTick = Date.now(); problem = ''; updated = new Date().toLocaleTimeString('fr-FR');
+    redraw();
+  };
 }
 function ema(values, period) {
   const k = 2/(period+1);
@@ -588,10 +649,14 @@ function render() {
     status.textContent = problem ? `⚠ Pas de données Bybit : ${problem}` : 'Chargement Bybit…';
     for (const c of document.querySelectorAll('canvas')) c.getContext('2d').clearRect(0, 0, c.width, c.height);
     for (const id of ['ohlc','rsiText','macdText','volumeText']) $(id).textContent = '';
+    connect();
     if (!problem) load();
     return;
   }
-  status.textContent = problem ? `⚠ Connexion perdue, prix figés depuis ${updated}` : `● En direct · ${data.close.at(-1)} · ${updated}`;
+  const flowing = Date.now() - lastTick < 8000;
+  const stale = !flowing && Date.now() - lastRest > 10000;
+  status.textContent = stale || (problem && !flowing) ? `⚠ Connexion perdue, prix figés depuis ${updated}`
+    : `● En direct (${flowing ? 'flux continu' : 'toutes les 3 s'}) · ${data.close.at(-1)} · ${updated} · ${N} bougies`;
   const d = data;
   state.count = Math.max(20, Math.min(200, state.count));
   state.offset = Math.max(0, Math.min(N-state.count, state.offset));
@@ -600,6 +665,7 @@ function render() {
   if (state.page === 'dashboard') drawPrice('chart1', {...d}, false, false);
   if (state.page === 'terminal') {
     drawPrice('chart2', d, state.ema, true);
+    if (view.start < 60) loadOlder();
     const i = current();
     $('ohlc').textContent = `${state.market} ${state.tf} · ${stamp(i).day} ${stamp(i).hour}  O ${d.open[i].toFixed(2)}  H ${d.high[i].toFixed(2)}  L ${d.low[i].toFixed(2)}  C ${d.close[i].toFixed(2)}`;
     if (state.rsi) drawRSI(d);
@@ -608,7 +674,16 @@ function render() {
   }
 }
 addEventListener('resize', render);
-setInterval(() => { if (!document.hidden) load(); }, 3000);
+connect();
+// Secours : si le flux se tait, on redemande toutes les 3 secondes
+setInterval(() => {
+  if (document.hidden) return;
+  connect();
+  if (Date.now() - lastTick > 8000) load();
+  redraw();
+}, 3000);
+setInterval(() => { if (socket?.readyState === 1) socket.send('{"op":"ping"}'); }, 20000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { load(); connect(); } });
 render();
 </script>
 </body>
