@@ -1,0 +1,615 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PTA Trading Terminal — Live Bybit</title>
+<style>
+:root{--bg:#081321;--panel:#101f32;--line:#243b55;--text:#e8f0fa;--muted:#91a5bc;--blue:#55a6ff;--green:#32c995;--red:#ff737d;--amber:#f4bd62}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:13px system-ui,Arial,sans-serif}
+header{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);padding:10px}
+.brand{font-weight:800;font-size:16px;margin-bottom:8px}.brand span{color:var(--blue)}
+nav,.row{display:flex;gap:6px;overflow-x:auto}
+button{flex:0 0 auto;border:1px solid var(--line);background:#0d1b2b;color:#aebfd1;border-radius:8px;padding:8px 10px;font:inherit;font-size:12px}
+button.on{background:#1b4770;border-color:#3986c5;color:#fff}
+main{max-width:1000px;margin:auto;padding:10px}
+h1{font-size:19px;margin:4px 0 10px}h2{font-size:14px;margin:0 0 10px}
+.page{display:none}.page.on{display:block}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:11px;margin-bottom:8px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-bottom:8px}
+.grid .card{margin:0}.value{font-size:19px;font-weight:700;margin:5px 0}
+.muted,small{color:var(--muted)}
+.empty{color:var(--muted);text-align:center;border:1px dashed var(--line);border-radius:8px;padding:16px 10px}
+table{width:100%;border-collapse:collapse;font-size:11px}
+td,th{text-align:left;padding:8px 5px;border-bottom:1px solid var(--line)}
+td:last-child{color:var(--amber)}
+canvas{display:block;width:100%;height:80px}
+canvas.price{height:265px}
+#tools button{display:flex;padding:6px 9px}
+#menu{flex-wrap:wrap}
+.dot{width:22px;height:22px;border-radius:3px;border:2px solid transparent;padding:0;align-self:center}
+.dot.on{border-color:#fff}
+#chart2{height:336px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.row{margin:4px 0 8px}
+#ohlc{font-size:11px;min-height:15px;margin:6px 0}
+.title{display:flex;justify-content:space-between;gap:8px;font-size:10px;margin:10px 0 4px;color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">PTA <span>TERMINAL</span></div>
+  <nav id="nav"></nav>
+</header>
+<main>
+  <h1 id="titre"></h1>
+
+  <section class="page" id="dashboard">
+    <div class="grid" data-metrics="Marchés suivis|02|XAUUSDT · CLUSDT;Signaux en attente|—|Scanner non connecté;Divergences enregistrées|0|Historique à initialiser;État du moteur IA|Non connecté|Stratégie à configurer"></div>
+    <div class="card"><h2>Marché sélectionné</h2><small>Bybit, contrats perpétuels</small><canvas class="price" id="chart1"></canvas></div>
+    <div class="card"><h2>AI Signal Feed</h2><div class="empty">Les propositions apparaîtront ici lorsque le scanner et les données seront connectés.</div></div>
+            <div class="card"><h2>Dernières activités</h2><div class="empty">Aucune activité enregistrée pour le moment.</div></div>
+    <p class="muted">Prix publics Bybit (perpétuels USDT), différents de tes CFD. Aucun signal ni performance réels : ne pas utiliser seul pour décider d'un trade.</p>
+    <button id="connect">Connecter les données</button>
+    <p class="muted" id="message" hidden>La connexion aux flux de données sera ajoutée dans une prochaine étape.</p>
+  </section>
+
+  <section class="page" id="terminal">
+    
+    <div class="card">
+      <small>MARCHÉ</small><div class="row" id="markets"></div>
+      <small>UNITÉ DE TEMPS</small><div class="row" id="timeframes"></div>
+      <small>INDICATEURS</small><div class="row" id="indicators"></div>
+      <div class="title"><span>BYBIT PERPÉTUEL (pas CFD)</span><span id="emaLegend"><b style="color:var(--amber)">EMA 21</b> · <b style="color:var(--blue)">EMA 55</b></span></div>
+      <div class="row" id="tools"></div>
+      <div class="row" id="menu" hidden></div>
+      <div id="status" style="font-size:11px;color:#f4bd62"></div>
+      <div id="ohlc"></div>
+      <canvas class="price" id="chart2"></canvas>
+      <small>Glisser : se déplacer · deux doigts : zoom · maintenir : croix (toucher pour l'enlever) · toucher un tracé : le déplacer, l'étirer ou le supprimer · échelle des prix : écraser / étirer (double toucher : retour)</small>
+      <div id="rsi"><div class="title"><b><span style="color:#b58cff">RSI 14</span> <span style="color:#55c7e8">RSI 6</span></b><span id="rsiText"></span></div><canvas id="rsiChart"></canvas></div>
+      <div id="macd"><div class="title"><b>MACD (12, 26, 9)</b><span id="macdText"></span></div><canvas id="macdChart"></canvas></div>
+      <div id="volume"><div class="title"><b>VOLUME</b><span id="volumeText"></span></div><canvas id="volumeChart"></canvas></div>
+    </div>
+    <div class="card"><h2>Analyse technique</h2><div class="empty">Les indicateurs et règles de stratégie seront ajoutés ici.</div></div>
+    <div class="card"><h2>Comparaison des sources</h2><div class="empty">Les données TradingView et Bybit seront comparées bougie par bougie.</div></div>
+  </section>
+
+  <section class="page" id="signals"><div class="card"><div class="empty">Aucun signal réel. Les propositions seront affichées ici avec marché, sens, contexte, invalidation, risque et justification. Toute proposition nécessitera ta validation.</div></div></section>
+
+  <section class="page" id="divergences">
+    <div class="grid" data-metrics="Événements|0|;Prix|—|;OHLC|—|;Décalage horaire|—|"></div>
+    <div class="card"><table data-rows="Date / heure|Marché|Type|Écart|Statut"></table><div class="empty">Aucune divergence enregistrée. L'historique sera alimenté automatiquement après connexion des deux flux.</div><p class="muted">Les seuils de tolérance seront configurables par instrument et timeframe. Une divergence hors seuil bloquera la validation du signal.</p></div>
+  </section>
+
+  <section class="page" id="journal"><div class="card"><div class="empty">Journal des trades, captures d'écran, décisions acceptées/refusées, commentaires et résultats.</div></div></section>
+
+  <section class="page" id="performance">
+    <div class="grid" data-metrics="Win rate|—|;Expectancy|—|;Profit factor|—|;Max drawdown|—|"></div>
+    <div class="card"><div class="empty">Aucune statistique avant collecte de données et backtests fiables.</div></div>
+  </section>
+
+  <section class="page" id="intelligence">
+    <div class="card"><h2>PTA Core Intelligence</h2><div class="empty">Mémoire centrale, stratégie générale, règles communes et orchestration des analyses.</div></div>
+    <div class="card"><h2>Profils de marché</h2><table data-rows="XAUUSDT|À configurer;CLUSDT|À configurer"></table></div>
+  </section>
+
+  <section class="page" id="settings">
+    <div class="card"><h2>Sources de données</h2><p class="muted">Les identifiants seront stockés côté serveur, jamais dans le navigateur.</p><div class="empty">TradingView : fournisseur / symbole à confirmer<br>Bybit CFD : passerelle MT5 / cotations à confirmer</div></div>
+    <div class="card"><h2>Architecture</h2><table data-rows="Interface|Web responsive;Graphiques|Module indépendant;Analyse|Moteur séparé;Historique|Base de données;Alertes|Service indépendant"></table></div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const pages = {dashboard:'Dashboard', terminal:'Trading Terminal', signals:'Signal Center', divergences:'Divergence Tracker', journal:'Trading Journal', performance:'Performance Lab', intelligence:'AI Intelligence', settings:'Settings & Data'};
+const timeframes = {M1:1, M3:1.25, M5:1.45, M15:1.8, M30:2.1, H1:2.7, H4:3.8, D1:5};
+const state = {page:'dashboard', tf:'M3', ema:true, rsi:true, macd:true, volume:true, market:'XAUUSDT', count:60, offset:0, selected:null, cursor:null, scale:1, menu:false, tool:null, color:'#ffd54a', pending:null, picked:null};
+let N = 300;
+const STORE = 'pta-live-traces-v1';
+let drawings = {}; // un jeu de tracés par marché et par unité de temps
+try { drawings = JSON.parse(localStorage.getItem(STORE)) || {}; } catch {}
+const save = () => { try { localStorage.setItem(STORE, JSON.stringify(drawings)); } catch {} };
+const shapes = () => drawings[state.market+state.tf] ??= [];
+let view = {};
+
+// Contenu répétitif : cartes et tableaux
+document.querySelectorAll('[data-metrics]').forEach(el => {
+  el.innerHTML = el.dataset.metrics.split(';').map(m => {
+    const [label, value, info] = m.split('|');
+    return `<div class="card"><small>${label}</small><div class="value">${value}</div><small>${info}</small></div>`;
+  }).join('');
+});
+document.querySelectorAll('[data-rows]').forEach(el => {
+  el.innerHTML = el.dataset.rows.split(';').map(r => `<tr><td>${r.split('|').join('</td><td>')}</td></tr>`).join('');
+});
+
+// Boutons
+function addButton(parent, text, isOn, onClick) {
+  const b = document.createElement('button');
+  b.textContent = text;
+  b.onclick = () => { onClick(); render(); };
+  b.isOn = isOn;
+  $(parent).append(b);
+}
+for (const [id, name] of Object.entries(pages)) addButton('nav', name, () => state.page === id, () => { state.page = id; scrollTo(0, 0); });
+for (const tf in timeframes) addButton('timeframes', tf, () => state.tf === tf, () => { state.tf = tf; problem = ''; reset(); });
+for (const [key, name] of [['ema','EMA 21 / 55'], ['rsi','RSI'], ['macd','MACD'], ['volume','VOLUME']])
+  addButton('indicators', name, () => state[key], () => state[key] = !state[key]);
+const reset = () => { state.pending = state.picked = null; state.selected = null; };
+for (const m of ['XAUUSDT','CLUSDT']) addButton('markets', m, () => state.market === m, () => { state.market = m; problem = ''; reset(); });
+addButton('tools', '', () => state.menu || !!state.tool, () => { state.menu = !state.menu; state.tool = state.pending = null; });
+$('tools').firstChild.innerHTML = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="5" r="2.5"/><path d="M7 17 17 7"/></svg>';
+$('tools').firstChild.ariaLabel = 'Outils de tracé';
+addButton('tools', '', null, () => { drawings[state.market+state.tf] = shapes().filter(x => x !== state.picked); state.picked = null; });
+const trash = $('tools').lastChild;
+trash.innerHTML = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ff737d" stroke-width="2"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg>';
+trash.ariaLabel = 'Supprimer la ligne';
+for (const [tool, name] of [['t','Ligne 2 points'], ['v','Verticale'], ['h','Horizontale'], ['r','Rectangle'], ['long','Achat SL/TP'], ['short','Vente SL/TP']])
+  addButton('menu', name, () => state.tool === tool, () => { state.tool = tool; state.pending = state.picked = null; state.selected = null; });
+for (const color of ['#ff5b66', '#32c995', '#ffd54a']) {
+  addButton('menu', '', () => state.color === color, () => { state.color = color; if (state.picked) state.picked.color = color; });
+  const b = $('menu').lastChild;
+  b.className = 'dot'; b.style.background = color;
+  b.ariaLabel = {'#ff5b66':'rouge', '#32c995':'vert', '#ffd54a':'jaune'}[color];
+}
+addButton('menu', 'Tout effacer', null, () => { shapes().length = 0; state.picked = null; });
+
+// Gestes sur le graphique
+const chart = $('chart2'), fingers = new Map();
+let gesture = null;
+const distance = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x-b.x, a.y-b.y); };
+function startGesture() {
+  const [first] = fingers.values();
+  gesture = {x: first.x, y: first.y, offset: state.offset, count: state.count, dist: fingers.size > 1 ? distance() : 0, moved: fingers.size > 1, cursor: false};
+}
+function moveCursor(px, py) {
+  const n = view.end - view.start;
+  state.selected = view.start + Math.max(0, Math.min(n-1, Math.floor(px/view.step)));
+  state.cursor = view.price(Math.max(0, Math.min(chart.clientHeight-TIME, py)));
+  render();
+}
+let timer, lastAxisTap = -1000;
+chart.oncontextmenu = e => e.preventDefault();
+const point = (px, py) => ({i: base + view.start + Math.floor(px/view.step), p: view.price(py)});
+// Quelle ligne est sous le doigt ? (et quel bout)
+function hitTest(px, py) {
+  const w = chart.clientWidth;
+  if (px > w-AXIS) return null;
+  for (const shape of [...shapes()].reverse()) {
+    const {type, a, b} = shape;
+    if (type === 'h' && Math.abs(py - view.y(a.p)) < 14) return {shape};
+    if (type === 'v' && Math.abs(px - xOf(a.i, w)) < 14) return {shape};
+    if (type === 'r' || type === 'pos') {
+      // poignées seulement sur la forme déjà choisie
+      if (shape === state.picked) {
+        const near = handles(shape, w, view.y).map(k => ({...k, d: Math.hypot(px-k.x, py-k.y)})).sort((m, n) => m.d - n.d)[0];
+        if (near.d < 20) return {shape, end: near.end};
+      }
+      const x1 = xOf(a.i, w), x2 = xOf(b.i, w);
+      const ys = (type === 'r' ? [a.p, b.p] : [a.p, shape.sl, shape.tp]).map(view.y);
+      const left = Math.min(x1, x2), right = Math.max(x1, x2), top = Math.min(...ys), bottom = Math.max(...ys);
+      if (px < left-10 || px > right+10 || py < top-10 || py > bottom+10) continue;
+      const border = px < left+12 || px > right-12 || py < top+12 || py > bottom-12;
+      // à l'intérieur : un toucher choisit, un glissement déplace le graphique tant qu'elle n'est pas choisie
+      if (shape === state.picked || border) return {shape};
+      return {shape, tapOnly: true};
+    }
+    if (type !== 't') continue;
+    const x1 = xOf(a.i, w), y1 = view.y(a.p), dx = xOf(b.i, w) - x1, dy = view.y(b.p) - y1;
+    if (Math.hypot(px-x1-dx, py-y1-dy) < 20) return {shape, end: 'b'};
+    if (Math.hypot(px-x1, py-y1) < 20) return {shape, end: 'a'};
+    const t = Math.max(0, Math.min(1, ((px-x1)*dx + (py-y1)*dy) / (dx*dx + dy*dy || 1)));
+    if (Math.hypot(px-x1-t*dx, py-y1-t*dy) < 14) return {shape};
+  }
+  return null;
+}
+function drag(grab, px, py) {
+  const {shape, end, a, b, from} = grab, to = point(px, py);
+  if (shape.type === 'pos' && end) {
+    const sign = shape.side === 'long' ? 1 : -1, gap = view.price(0) - view.price(6); // le SL et le TP restent de leur côté
+    if (end === 'tp') shape.tp = sign > 0 ? Math.max(to.p, a.p+gap) : Math.min(to.p, a.p-gap);
+    if (end === 'sl') shape.sl = sign > 0 ? Math.min(to.p, a.p-gap) : Math.max(to.p, a.p+gap);
+    if (end === 'width') shape.b = {i: Math.max(a.i+2, to.i), p: a.p};
+    if (end !== 'entry') return;
+  } else if (shape.type === 'r' && end) {
+    for (const corner of ['a','b']) shape[corner] = {
+      i: end.x === corner ? to.i : grab[corner].i,
+      p: end.y === corner ? to.p : grab[corner].p};
+    return;
+  } else if (end) { shape[end] = to; return; }
+  const move = o => ({i: o.i + to.i - from.i, p: o.p + to.p - from.p});
+  shape.a = move(a);
+  shape.b = move(b);
+  if (shape.type === 'pos') { shape.sl = grab.sl + to.p - from.p; shape.tp = grab.tp + to.p - from.p; }
+}
+chart.onpointerdown = e => {
+  chart.setPointerCapture(e.pointerId);
+  fingers.set(e.pointerId, {x: e.offsetX, y: e.offsetY});
+  clearTimeout(timer);
+  startGesture();
+  if (fingers.size > 1) { if (state.tool) state.pending = null; return; }
+  gesture.axis = e.offsetX > chart.clientWidth - AXIS;
+  gesture.scale = state.scale;
+  if (gesture.axis) {
+    if (e.timeStamp - lastAxisTap < 300) { state.scale = gesture.scale = 1; state.offset = 0; render(); }
+    lastAxisTap = e.timeStamp;
+    return;
+  }
+  if (state.tool === 'long' || state.tool === 'short') {
+    const at = point(e.offsetX, e.offsetY), sign = state.tool === 'long' ? 1 : -1;
+    const risk = (view.price(0) - view.price(chart.clientHeight-TIME)) * .12;
+    const position = {type:'pos', side: state.tool, color: state.color, a: at, b: {i: at.i + Math.round((view.end-view.start)*.3), p: at.p}, sl: at.p - sign*risk, tp: at.p + sign*2*risk};
+    shapes().push(position);
+    state.picked = position;
+    state.tool = null;
+    gesture.grab = {shape: position, a: {...position.a}, b: {...position.b}, sl: position.sl, tp: position.tp, from: at};
+    return render();
+  }
+  if (state.tool) {
+    const at = point(e.offsetX, e.offsetY);
+    gesture.draw = true;
+    gesture.second = state.pending !== null;
+    if (gesture.second) state.pending.b = at;
+    else state.pending = {type: state.tool, color: state.color, a: at, b: at};
+    return render();
+  }
+  const hit = hitTest(e.offsetX, e.offsetY);
+  if (hit?.tapOnly) gesture.tap = hit.shape;
+  else if (hit) {
+    state.picked = hit.shape;
+    state.selected = null;
+    gesture.grab = {...hit, a: {...hit.shape.a}, b: {...hit.shape.b}, sl: hit.shape.sl, tp: hit.shape.tp, from: point(e.offsetX, e.offsetY)};
+    return render();
+  }
+  timer = setTimeout(() => {
+    gesture.cursor = true;
+    navigator.vibrate?.(15);
+    const [f] = fingers.values();
+    moveCursor(f.x, f.y);
+  }, 300);
+};
+chart.onpointermove = e => {
+  if (!fingers.has(e.pointerId)) return;
+  fingers.set(e.pointerId, {x: e.offsetX, y: e.offsetY});
+  if (gesture.draw && fingers.size === 1) {
+    if (Math.hypot(e.offsetX - gesture.x, e.offsetY - gesture.y) > 8) gesture.moved = true;
+    const at = point(e.offsetX, e.offsetY);
+    if ('tr'.includes(state.pending.type)) state.pending.b = at; else state.pending.a = at;
+    return render();
+  }
+  if (gesture.grab && fingers.size === 1) {
+    if (Math.hypot(e.offsetX - gesture.x, e.offsetY - gesture.y) > 5) gesture.moved = true;
+    if (gesture.moved) drag(gesture.grab, e.offsetX, e.offsetY);
+    return render();
+  }
+  if (gesture.axis && fingers.size === 1) {
+    state.scale = Math.max(.2, Math.min(8, gesture.scale * Math.exp((e.offsetY - gesture.y)/150)));
+    return render();
+  }
+  if (gesture.cursor) return moveCursor(e.offsetX, e.offsetY);
+  if (fingers.size > 1) state.count = gesture.count * gesture.dist / Math.max(1, distance());
+  else {
+    const dx = e.offsetX - gesture.x;
+    if (Math.hypot(dx, e.offsetY - gesture.y) > 8) { gesture.moved = true; clearTimeout(timer); }
+    if (gesture.moved) state.offset = gesture.offset + dx/view.step;
+  }
+  render();
+};
+chart.onpointerup = chart.onpointercancel = e => {
+  clearTimeout(timer);
+  const done = e.type === 'pointerup' && fingers.size === 1;
+  if (gesture.draw) {
+    if (e.type !== 'pointerup') state.pending = null;
+    // ligne : on garde le 1er point si le doigt n'a pas bougé
+    else if (done && (!'tr'.includes(state.pending.type) || gesture.moved || gesture.second)) {
+      shapes().push(state.pending);
+      state.pending = state.tool = null;
+    }
+  } else if (done && !gesture.moved && !gesture.cursor && !gesture.axis && !gesture.grab) {
+    if (gesture.tap) { state.picked = gesture.tap; state.selected = null; }
+    else if (state.picked) state.picked = null;
+    else if (visible()) state.selected = null;
+    else moveCursor(e.offsetX, e.offsetY);
+  }
+  fingers.delete(e.pointerId);
+  if (fingers.size) { startGesture(); gesture.moved = true; }
+  render();
+};
+chart.onwheel = e => { e.preventDefault(); state.count *= e.deltaY > 0 ? 1.1 : .9; render(); };
+$('connect').onclick = () => $('message').hidden = false;
+
+// Données Bybit et calculs
+const INTERVAL = {M1:'1', M3:'3', M5:'5', M15:'15', M30:'30', H1:'60', H4:'240', D1:'D'};
+let data = null, base = 0, loading = '', updated = '', problem = '';
+const wanted = () => state.market + state.tf;
+// Bougies publiques Bybit (contrats perpétuels USDT), sans clé. Aucune donnée de secours inventée.
+async function load() {
+  const key = wanted();
+  if (loading === key) return;
+  loading = key;
+  try {
+    const url = `https://api.bybit.com/v5/market/kline?category=linear&symbol=${state.market}&interval=${INTERVAL[state.tf]}&limit=300`;
+    const response = await fetch(url, {cache: 'no-store', signal: AbortSignal.timeout(8000)});
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const json = await response.json();
+    if (json.retCode !== 0 || !json.result?.list?.length) throw new Error(json.retMsg || 'aucune bougie');
+    if (key !== wanted()) return;
+    const rows = json.result.list.map(r => r.map(Number)).reverse();
+    const next = {key, time: rows.map(r => r[0]), open: rows.map(r => r[1]), high: rows.map(r => r[2]), low: rows.map(r => r[3]), close: rows.map(r => r[4]), vol: rows.map(r => r[5])};
+    const first = Math.round(next.time[0] / (TF_MIN[state.tf]*60000));
+    if (data?.key === key) { // de nouvelles bougies : la vue et la croix restent sur les mêmes
+      const added = first - base;
+      if (state.offset > 0) state.offset += added;
+      if (state.selected !== null) state.selected -= added;
+    }
+    data = next; base = first; N = rows.length; problem = '';
+    updated = new Date().toLocaleTimeString('fr-FR');
+  } catch (error) {
+    if (key === wanted()) problem = error.message;
+  } finally {
+    if (loading === key) loading = '';
+  }
+  render();
+}
+function ema(values, period) {
+  const k = 2/(period+1);
+  let prev = values[0];
+  return values.map(v => prev = v*k + prev*(1-k));
+}
+function rsi(values, period) {
+  let gain = 0, loss = 0;
+  return values.map((v, i) => {
+    if (i === 0) return 50;
+    const d = v - values[i-1], n = Math.min(i, period);
+    gain = (gain*(n-1) + Math.max(d, 0))/n;
+    loss = (loss*(n-1) + Math.max(-d, 0))/n;
+    if (i < period) return 50;
+    return loss ? 100 - 100/(1 + gain/loss) : 100;
+  });
+}
+
+// Dessin
+function canvas(id) {
+  const c = $(id), w = c.clientWidth, h = c.clientHeight, dpr = devicePixelRatio || 1;
+  c.width = w*dpr;
+  c.height = h*dpr;
+  const ctx = c.getContext('2d');
+  ctx.scale(dpr, dpr);
+  return {ctx, w, h};
+}
+function line(ctx, values, x, y, color) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  values.forEach((v, i) => ctx.lineTo(x(i), y(v)));
+  ctx.stroke();
+}
+const span = a => a.slice(view.start, view.end);
+const TF_MIN = {M1:1, M3:3, M5:5, M15:15, M30:30, H1:60, H4:240, D1:1440};
+const TIME = 16; // bande des heures
+const pad2 = n => String(n).padStart(2, '0');
+function stamp(i) {
+  const t = new Date(data.time[i]);
+  return {day: `${pad2(t.getDate())}/${pad2(t.getMonth()+1)}`, hour: `${pad2(t.getHours())}:${pad2(t.getMinutes())}`};
+}
+const label = i => state.tf === 'D1' ? stamp(i).day : state.tf === 'H4' || state.tf === 'H1' ? `${stamp(i).day} ${stamp(i).hour}` : stamp(i).hour;
+const everyFor = step => [5,10,20,25,50].find(n => n*step >= 70) ?? 50;
+const AXIS = 52; // marge de l'échelle des prix, la même pour tous les panneaux
+const visible = () => state.selected !== null && state.selected >= view.start && state.selected < view.end;
+const current = () => visible() ? state.selected : view.end-1;
+// Quadrillage vertical : suit les bougies, identique sur tous les panneaux
+function grid(ctx, w, h) {
+  const step = (w-AXIS)/(view.end-view.start);
+  const every = everyFor(step);
+  ctx.fillStyle = '#ffffff12';
+  for (let i = Math.ceil(view.start/every)*every; i < view.end; i += every) ctx.fillRect(Math.round((i-view.start+.5)*step), 0, 1, h);
+}
+const allShapes = () => state.pending ? [...shapes(), state.pending] : shapes();
+const xOf = (i, w) => (i-base-view.start+.5)*(w-AXIS)/(view.end-view.start);
+function verticals(ctx, w, h) {
+  for (const s of allShapes()) if (s.type === 'v' && s.a.i-base >= view.start && s.a.i-base < view.end) {
+    ctx.fillStyle = s.color;
+    ctx.fillRect(xOf(s.a.i, w), 0, 1.5, h);
+  }
+}
+function vline(ctx, w, h) {
+  if (!visible()) return;
+  ctx.fillStyle = '#ffffff66';
+  ctx.fillRect((state.selected-view.start+.5)*(w-AXIS)/(view.end-view.start), 0, 1, h);
+}
+// Points à saisir d'un rectangle (coins et côtés) ou d'une position
+function handles(s, w, y) {
+  const x1 = xOf(s.a.i, w), x2 = xOf(s.b.i, w), y1 = y(s.a.p), y2 = y(s.b.p);
+  if (s.type === 'pos') return [
+    {x: x1, y: y(s.tp), end: 'tp'}, {x: x1, y: y(s.sl), end: 'sl'},
+    {x: x1, y: y1, end: 'entry'}, {x: x2, y: y1, end: 'width'}];
+  const xs = [[x1,'a'], [(x1+x2)/2,null], [x2,'b']], ys = [[y1,'a'], [(y1+y2)/2,null], [y2,'b']];
+  return xs.flatMap(([x, ex]) => ys.map(([py, ey]) => ({x, y: py, end: {x: ex, y: ey}}))).filter(k => k.end.x || k.end.y);
+}
+function drawPosition(ctx, s, w, y) {
+  const x1 = xOf(s.a.i, w), width = xOf(s.b.i, w) - x1, entry = s.a.p;
+  for (const [price, color] of [[s.tp, '#32c995'], [s.sl, '#ff5b66']]) {
+    ctx.fillStyle = color + '33'; ctx.fillRect(x1, y(entry), width, y(price)-y(entry));
+    ctx.fillStyle = color; ctx.fillRect(x1, y(price), width, 1.5);
+  }
+  ctx.fillStyle = '#e8f0fa'; ctx.fillRect(x1, y(entry), width, 1);
+  const rr = Math.abs(s.tp-entry) / Math.abs(entry-s.sl);
+  const up = s.side === 'long' ? -5 : 12;
+  ctx.font = '10px sans-serif';
+  ctx.fillText(`TP ${s.tp.toFixed(2)} (+${Math.abs(s.tp-entry).toFixed(2)})`, x1+11, y(s.tp) - up + 4);
+  ctx.fillText(`SL ${s.sl.toFixed(2)} (−${Math.abs(entry-s.sl).toFixed(2)})`, x1+11, y(s.sl) + up);
+  ctx.fillText(`${s.side === 'long' ? 'Achat' : 'Vente'} ${entry.toFixed(2)} · R:R ${rr.toFixed(2)}`, x1+11, y(entry)-4);
+}
+function drawPrice(id, d, withEma, interactive) {
+  const {ctx, w, h} = canvas(id);
+  const from = interactive ? view.start : N-100, to = interactive ? view.end : N;
+  const high = d.high.slice(from, to), low = d.low.slice(from, to);
+  let max = Math.max(...high), range = max - Math.min(...low);
+  if (interactive) { const middle = max - range/2; range *= state.scale; max = middle + range/2; }
+  const plot = interactive ? w-AXIS : w, step = plot/(to-from);
+  const H = interactive ? h-TIME : h; // hauteur réservée aux prix
+  const x = i => (i+.5)*step, y = v => 8 + (max-v)/range*(H-16);
+  if (interactive) {
+    grid(ctx, w, h);
+    for (let j = 0; j <= 4; j++) ctx.fillRect(0, Math.round(y(max - range*j/4)), plot, 1);
+  }
+  d.close.slice(from, to).forEach((close, i) => {
+    const open = d.open[from+i];
+    ctx.fillStyle = close >= open ? '#32c995' : '#ff737d';
+    ctx.fillRect(x(i)-.5, y(high[i]), 1, y(low[i]) - y(high[i]));
+    ctx.fillRect(x(i)-step*.3, y(Math.max(close, open)), step*.6, Math.max(1, Math.abs(y(open)-y(close))));
+  });
+  if (withEma) {
+    line(ctx, ema(d.close, 21).slice(from, to), x, y, '#f4bd62');
+    line(ctx, ema(d.close, 55).slice(from, to), x, y, '#55a6ff');
+  }
+  if (!interactive) return;
+  view.step = step; view.y = y; view.price = py => max - (py-8)/(H-16)*range;
+  ctx.font = '10px sans-serif';
+  ctx.fillStyle = '#91a5bc';
+  for (let j = 0; j <= 4; j++) { const v = max - range*j/4; ctx.fillText(v.toFixed(2), plot+5, y(v)+3); }
+  const chartW = w;
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, 0, plot, H); ctx.clip();
+  for (const s of allShapes()) {
+    if (s.type === 'h') line(ctx, [s.a.p, s.a.p], i => i*plot, y, s.color);
+    if (s.type === 't') {
+      const ends = [s.a, s.b];
+      line(ctx, ends.map(e => e.p), i => xOf(ends[i].i, chartW), y, s.color);
+      ctx.fillStyle = s.color;
+      for (const e of ends) { ctx.beginPath(); ctx.arc(xOf(e.i, chartW), y(e.p), 3.5, 0, 7); ctx.fill(); }
+    }
+  }
+  for (const s of allShapes()) {
+    if (s.type === 'r') {
+      const x1 = xOf(s.a.i, chartW), x2 = xOf(s.b.i, chartW), y1 = y(s.a.p), y2 = y(s.b.p);
+      ctx.fillStyle = s.color + '2e'; ctx.fillRect(x1, y1, x2-x1, y2-y1);
+      ctx.strokeStyle = s.color; ctx.lineWidth = 1.4; ctx.strokeRect(x1, y1, x2-x1, y2-y1);
+    }
+    if (s.type === 'pos') drawPosition(ctx, s, chartW, y);
+  }
+  ctx.restore();
+  verticals(ctx, w, h);
+  const p = state.picked;
+  if (p) {
+    const dots = p.type === 't' ? [[xOf(p.a.i, w), y(p.a.p)], [xOf(p.b.i, w), y(p.b.p)]]
+      : p.type === 'h' ? [[plot/2, y(p.a.p)]] : p.type === 'v' ? [[xOf(p.a.i, w), H/2]]
+      : handles(p, w, y).map(k => [k.x, k.y]);
+    for (const [px, py] of dots) {
+      ctx.fillStyle = p.color; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(px, py, 6, 0, 7); ctx.fill(); ctx.stroke();
+    }
+  }
+  vline(ctx, w, h);
+  if (visible()) {
+    const value = state.cursor ?? d.close[state.selected];
+    ctx.fillStyle = '#ffffff66';
+    ctx.fillRect(0, y(value), plot, 1);
+    ctx.fillStyle = '#e8f0fa';
+    ctx.fillRect(plot+2, y(value)-7, AXIS-2, 14);
+    ctx.fillStyle = '#081321';
+    ctx.fillText(value.toFixed(2), plot+5, y(value)+3);
+  }
+  // échelle des heures
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#91a5bc';
+  const every = everyFor(step);
+  for (let i = Math.ceil(from/every)*every; i < to; i += every) ctx.fillText(label(i), Math.max(32, x(i-from)), h-4);
+  if (visible()) {
+    const t = `${stamp(state.selected).day} ${stamp(state.selected).hour}`;
+    const tx = Math.max(36, Math.min(plot-36, x(state.selected-from)));
+    ctx.fillStyle = '#e8f0fa'; ctx.fillRect(tx-36, h-TIME+1, 72, 14);
+    ctx.fillStyle = '#081321'; ctx.fillText(t, tx, h-4);
+  }
+  ctx.textAlign = 'start';
+}
+function drawRSI(d) {
+  const {ctx, w, h} = canvas('rsiChart');
+  grid(ctx, w, h);
+  verticals(ctx, w, h);
+  const slow = span(rsi(d.close, 14)), fast = span(rsi(d.close, 6));
+  const x = i => (i+.5)*(w-AXIS)/slow.length, y = v => 5 + (100-v)/100*(h-10);
+  ctx.setLineDash([3,3]);
+  for (const level of [30, 70]) line(ctx, [level, level], i => i*(w-AXIS), y, '#42516a');
+  ctx.setLineDash([]);
+  line(ctx, slow, x, y, '#b58cff');
+  line(ctx, fast, x, y, '#55c7e8');
+  vline(ctx, w, h);
+  const i = current()-view.start;
+  $('rsiText').textContent = `14 : ${slow[i].toFixed(1)} · 6 : ${fast[i].toFixed(1)}`;
+}
+function drawMACD(d) {
+  const {ctx, w, h} = canvas('macdChart');
+  grid(ctx, w, h);
+  verticals(ctx, w, h);
+  const slow = ema(d.close, 26);
+  const all = ema(d.close, 12).map((v, i) => v - slow[i]);
+  const sig = ema(all, 9);
+  const macd = span(all), signal = span(sig), hist = macd.map((v, i) => v - signal[i]);
+  const limit = Math.max(.01, ...[...macd, ...signal, ...hist].map(Math.abs))*1.15;
+  const step = (w-AXIS)/macd.length, x = i => (i+.5)*step, y = v => h/2 - v/limit*h/2;
+  hist.forEach((v, i) => {
+    ctx.fillStyle = v >= 0 ? '#32c995' : '#ff737d';
+    ctx.fillRect(i*step, Math.min(y(v), h/2), step*.65, Math.max(1, Math.abs(y(v) - h/2)));
+  });
+  line(ctx, macd, x, y, '#55a6ff');
+  line(ctx, signal, x, y, '#f4bd62');
+  vline(ctx, w, h);
+  const i = current()-view.start;
+  $('macdText').textContent = `MACD ${macd[i].toFixed(3)} · Signal ${signal[i].toFixed(3)}`;
+}
+function drawVolume(d) {
+  const {ctx, w, h} = canvas('volumeChart');
+  grid(ctx, w, h);
+  verticals(ctx, w, h);
+  const vol = span(d.vol), max = Math.max(...vol)*1.12, step = (w-AXIS)/vol.length;
+  vol.forEach((v, i) => {
+    ctx.fillStyle = d.close[view.start+i] >= d.open[view.start+i] ? '#32a985' : '#c65e6b';
+    ctx.fillRect(i*step, h - v/max*h, step*.7, v/max*h);
+  });
+  vline(ctx, w, h);
+  $('volumeText').textContent = `bougie : ${d.vol[current()].toFixed(2)}`;
+}
+
+// Affichage
+function render() {
+  document.querySelectorAll('button').forEach(b => b.isOn && b.classList.toggle('on', b.isOn()));
+  document.querySelectorAll('.page').forEach(p => p.classList.toggle('on', p.id === state.page));
+  $('titre').textContent = pages[state.page];
+  for (const key of ['rsi','macd','volume']) $(key).hidden = !state[key];
+  $('emaLegend').hidden = !state.ema;
+  $('menu').hidden = !state.menu;
+  save();
+  trash.hidden = !state.picked;
+
+  const status = $('status');
+  if (data?.key !== wanted()) {
+    status.textContent = problem ? `⚠ Pas de données Bybit : ${problem}` : 'Chargement Bybit…';
+    for (const c of document.querySelectorAll('canvas')) c.getContext('2d').clearRect(0, 0, c.width, c.height);
+    for (const id of ['ohlc','rsiText','macdText','volumeText']) $(id).textContent = '';
+    if (!problem) load();
+    return;
+  }
+  status.textContent = problem ? `⚠ Connexion perdue, prix figés depuis ${updated}` : `● En direct · ${data.close.at(-1)} · ${updated}`;
+  const d = data;
+  state.count = Math.max(20, Math.min(200, state.count));
+  state.offset = Math.max(0, Math.min(N-state.count, state.offset));
+  const end = N - Math.round(state.offset);
+  view = {start: end - Math.round(state.count), end};
+  if (state.page === 'dashboard') drawPrice('chart1', {...d}, false, false);
+  if (state.page === 'terminal') {
+    drawPrice('chart2', d, state.ema, true);
+    const i = current();
+    $('ohlc').textContent = `${state.market} ${state.tf} · ${stamp(i).day} ${stamp(i).hour}  O ${d.open[i].toFixed(2)}  H ${d.high[i].toFixed(2)}  L ${d.low[i].toFixed(2)}  C ${d.close[i].toFixed(2)}`;
+    if (state.rsi) drawRSI(d);
+    if (state.macd) drawMACD(d);
+    if (state.volume) drawVolume(d);
+  }
+}
+addEventListener('resize', render);
+setInterval(() => { if (!document.hidden) load(); }, 3000);
+render();
+</script>
+</body>
+</html>
