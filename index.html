@@ -104,7 +104,7 @@ canvas.price{height:265px}
 const $ = id => document.getElementById(id);
 const pages = {dashboard:'Dashboard', terminal:'Trading Terminal', signals:'Signal Center', divergences:'Divergence Tracker', journal:'Trading Journal', performance:'Performance Lab', intelligence:'AI Intelligence', settings:'Settings & Data'};
 const timeframes = {M1:1, M3:1.25, M5:1.45, M15:1.8, M30:2.1, H1:2.7, H4:3.8, D1:5};
-const state = {page:'dashboard', tf:'M3', ema:true, rsi:true, macd:true, volume:true, market:'XAUUSDT', count:60, offset:0, selected:null, cursor:null, scale:1, menu:false, tool:null, color:'#ffd54a', pending:null, picked:null};
+const state = {page:'dashboard', tf:'M3', ema:true, rsi:true, macd:true, volume:true, market:'XAUUSDT', count:60, offset:-8, lastCount:60, selected:null, cursor:null, scale:1, menu:false, tool:null, color:'#ffd54a', pending:null, picked:null};
 let N = 300;
 const STORE = 'pta-live-traces-v1';
 let drawings = {}; // un jeu de tracés par marché et par unité de temps
@@ -165,7 +165,7 @@ function startGesture() {
 }
 function moveCursor(px, py) {
   const n = view.end - view.start;
-  state.selected = view.start + Math.max(0, Math.min(n-1, Math.floor(px/view.step)));
+  state.selected = view.start + Math.max(0, Math.min(n-1, N-1-view.start, Math.floor(px/view.step)));
   state.cursor = view.price(Math.max(0, Math.min(chart.clientHeight-TIME, py)));
   render();
 }
@@ -232,7 +232,7 @@ chart.onpointerdown = e => {
   gesture.axis = e.offsetX > chart.clientWidth - AXIS;
   gesture.scale = state.scale;
   if (gesture.axis) {
-    if (e.timeStamp - lastAxisTap < 300) { state.scale = gesture.scale = 1; state.offset = 0; render(); }
+    if (e.timeStamp - lastAxisTap < 300) { state.scale = gesture.scale = 1; state.offset = -state.count*.13; render(); }
     lastAxisTap = e.timeStamp;
     return;
   }
@@ -341,7 +341,7 @@ async function fetchRows(extra = '') {
 function apply(key, rows) {
   let old = data?.key === key ? data : null;
   if (old && rows[0][0] > old.time.at(-1) + stepMs()) old = null; // trou trop grand : on repart à neuf
-  if (!old) { noOlder = false; state.offset = 0; state.selected = null; }
+  if (!old) { noOlder = false; state.offset = -state.count*.13; state.selected = null; }
   const map = new Map(old?.time.map((t, i) => [t, COLS.map(c => old[c][i])]));
   for (const r of rows) map.set(r[0], r);
   const all = [...map.values()].sort((a, b) => a[0] - b[0]);
@@ -447,18 +447,19 @@ function line(ctx, values, x, y, color) {
   ctx.stroke();
 }
 const span = a => a.slice(view.start, view.end);
+const slots = () => view.end - view.start;
 const TF_MIN = {M1:1, M3:3, M5:5, M15:15, M30:30, H1:60, H4:240, D1:1440};
 const TIME = 16; // bande des heures
 const pad2 = n => String(n).padStart(2, '0');
 function stamp(i) {
-  const t = new Date(data.time[i]);
+  const t = new Date(data.time[i] ?? data.time[N-1] + (i-N+1)*stepMs());
   return {day: `${pad2(t.getDate())}/${pad2(t.getMonth()+1)}`, hour: `${pad2(t.getHours())}:${pad2(t.getMinutes())}`};
 }
 const label = i => state.tf === 'D1' ? stamp(i).day : state.tf === 'H4' || state.tf === 'H1' ? `${stamp(i).day} ${stamp(i).hour}` : stamp(i).hour;
 const everyFor = step => [5,10,20,25,50].find(n => n*step >= 70) ?? 50;
 const AXIS = 52; // marge de l'échelle des prix, la même pour tous les panneaux
-const visible = () => state.selected !== null && state.selected >= view.start && state.selected < view.end;
-const current = () => visible() ? state.selected : view.end-1;
+const visible = () => state.selected !== null && state.selected >= view.start && state.selected < Math.min(view.end, N);
+const current = () => visible() ? state.selected : Math.min(view.end, N)-1;
 // Quadrillage vertical : suit les bougies, identique sur tous les panneaux
 function grid(ctx, w, h) {
   const step = (w-AXIS)/(view.end-view.start);
@@ -590,7 +591,7 @@ function drawRSI(d) {
   grid(ctx, w, h);
   verticals(ctx, w, h);
   const slow = span(rsi(d.close, 14)), fast = span(rsi(d.close, 6));
-  const x = i => (i+.5)*(w-AXIS)/slow.length, y = v => 5 + (100-v)/100*(h-10);
+  const x = i => (i+.5)*(w-AXIS)/slots(), y = v => 5 + (100-v)/100*(h-10);
   ctx.setLineDash([3,3]);
   for (const level of [30, 70]) line(ctx, [level, level], i => i*(w-AXIS), y, '#42516a');
   ctx.setLineDash([]);
@@ -609,7 +610,7 @@ function drawMACD(d) {
   const sig = ema(all, 9);
   const macd = span(all), signal = span(sig), hist = macd.map((v, i) => v - signal[i]);
   const limit = Math.max(.01, ...[...macd, ...signal, ...hist].map(Math.abs))*1.15;
-  const step = (w-AXIS)/macd.length, x = i => (i+.5)*step, y = v => h/2 - v/limit*h/2;
+  const step = (w-AXIS)/slots(), x = i => (i+.5)*step, y = v => h/2 - v/limit*h/2;
   hist.forEach((v, i) => {
     ctx.fillStyle = v >= 0 ? '#32c995' : '#ff737d';
     ctx.fillRect(i*step, Math.min(y(v), h/2), step*.65, Math.max(1, Math.abs(y(v) - h/2)));
@@ -624,7 +625,7 @@ function drawVolume(d) {
   const {ctx, w, h} = canvas('volumeChart');
   grid(ctx, w, h);
   verticals(ctx, w, h);
-  const vol = span(d.vol), max = Math.max(...vol)*1.12, step = (w-AXIS)/vol.length;
+  const vol = span(d.vol), max = Math.max(...vol)*1.12, step = (w-AXIS)/slots();
   vol.forEach((v, i) => {
     ctx.fillStyle = d.close[view.start+i] >= d.open[view.start+i] ? '#32a985' : '#c65e6b';
     ctx.fillRect(i*step, h - v/max*h, step*.7, v/max*h);
@@ -659,7 +660,9 @@ function render() {
     : `● En direct (${flowing ? 'flux continu' : 'toutes les 3 s'}) · ${data.close.at(-1)} · ${updated} · ${N} bougies`;
   const d = data;
   state.count = Math.max(20, Math.min(200, state.count));
-  state.offset = Math.max(0, Math.min(N-state.count, state.offset));
+  if (state.offset < 0) state.offset *= state.count / state.lastCount; // le zoom garde la même marge
+  state.lastCount = state.count;
+  state.offset = Math.max(-state.count*.6, Math.min(N-state.count, state.offset));
   const end = N - Math.round(state.offset);
   view = {start: end - Math.round(state.count), end};
   if (state.page === 'dashboard') drawPrice('chart1', {...d}, false, false);
