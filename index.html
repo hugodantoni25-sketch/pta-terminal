@@ -572,6 +572,13 @@ function drawPrice(id, d, withEma, interactive) {
     ctx.fillRect(plot+2, y(value)-7, AXIS-2, 14);
     ctx.fillStyle = '#081321';
     ctx.fillText(value.toFixed(2), plot+5, y(value)+3);
+    // écart entre la croix et le dernier prix
+    const pct = (value - d.close[N-1]) / d.close[N-1] * 100;
+    const top = y(value) + 8 > H-15 ? y(value)-22 : y(value)+8;
+    ctx.fillStyle = pct >= 0 ? '#32c995' : '#ff737d';
+    ctx.fillRect(plot+2, top, AXIS-2, 14);
+    ctx.fillStyle = '#081321';
+    ctx.fillText(`${pct >= 0 ? '+' : ''}${pct.toFixed(2)} %`, plot+5, top+10);
   }
   // échelle des heures
   ctx.textAlign = 'center';
